@@ -35,11 +35,17 @@ Set `VAULT_PROVIDER` to choose a provider (default: `bitwarden`).
 Talks to a running `bw serve` instance over HTTP.
 No master password in the MCP server's environment.
 
+Start `bw serve` in a separate terminal **before** running the MCP server.
+All three commands must run in the same terminal, in order:
+
 ```bash
-bw login
-bw unlock
-bw serve --port 8087
+bw login                              # authenticate (once, persists)
+export BW_SESSION=$(bw unlock --raw)  # unlock vault, capture session token
+bw serve --port 8087                  # start HTTP API with unlocked session
 ```
+
+The vault stays unlocked as long as `bw serve` is running.
+You only need to repeat this after a reboot or if `bw serve` is stopped.
 
 | Var                | Required | Description                        |
 | ------------------ | -------- | ---------------------------------- |
@@ -53,9 +59,11 @@ Shells out to `bw` CLI for each operation.
 **Session mode** (dev/quick start):
 
 ```bash
-bw login
-export BW_SESSION=$(bw unlock --raw)
+bw login                              # authenticate (once, persists)
+export BW_SESSION=$(bw unlock --raw)  # unlock vault, capture session token
 ```
+
+The session token expires after ~1 hour of inactivity. Re-run `bw unlock --raw` to get a new one.
 
 | Var                | Required | Description                          |
 | ------------------ | -------- | -------------------------------------|
@@ -82,11 +90,25 @@ Set `NOTIFICATION_PROVIDER` to choose a provider (default: `telegram`).
 | `TELEGRAM_BOT_TOKEN` | yes      | Bot token from @BotFather        |
 | `TELEGRAM_CHAT_ID`   | yes      | Your Telegram chat ID            |
 
+### Transport
+
+Set `MCP_TRANSPORT` to choose how clients connect (default: `stdio`).
+
+| Var                  | Required | Description                              |
+| -------------------- | -------- | ---------------------------------------- |
+| `MCP_TRANSPORT`      | no       | `stdio` (default) or `http`              |
+| `MCP_PORT`           | no       | HTTP port when using `http` (default: 3100) |
+
+Use `stdio` for local Claude Code. Use `http` for remote deployment
+(e.g., an LXC) — exposes `/mcp` for MCP protocol and `/health` for
+monitoring.
+
 ### Shared
 
-| Var                  | Required | Description                      |
-| -------------------- | -------- | -------------------------------- |
-| `APPROVAL_TIMEOUT`   | no       | Timeout in seconds (default: 60) |
+| Var                            | Required | Description                                  |
+| ------------------------------ | -------- | -------------------------------------------- |
+| `APPROVAL_TIMEOUT`             | no       | Timeout in seconds (default: 60)             |
+| `REQUIRE_APPROVAL_FOR_SEARCH`  | no       | Require approval for search (default: false) |
 
 ## Add to Claude Code
 
