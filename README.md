@@ -112,6 +112,10 @@ monitoring.
 
 ## Add to Claude Code
 
+### Local (stdio)
+
+The server runs as a child process — Claude Code manages its lifecycle.
+
 ```bash
 claude mcp add credential-gate \
   -e VAULT_PROVIDER=bitwarden-api \
@@ -119,6 +123,47 @@ claude mcp add credential-gate \
   -e TELEGRAM_BOT_TOKEN=xxx \
   -e TELEGRAM_CHAT_ID=xxx \
   -- node /path/to/mcp-credential-gate/dist/index.js
+```
+
+### Remote (HTTP)
+
+For remote deployment (e.g., an LXC or VPS), the server runs
+independently and agents connect over HTTP.
+
+**On the server:**
+
+```bash
+# Set env vars (or use .env file)
+export MCP_TRANSPORT=http
+export MCP_PORT=3100
+export VAULT_PROVIDER=bitwarden-api
+export TELEGRAM_BOT_TOKEN=xxx
+export TELEGRAM_CHAT_ID=xxx
+
+# Start bw serve first (see bitwarden-api section above)
+bw serve --port 8087 &
+
+# Start the MCP server
+npm start
+# => MCP server listening on http://0.0.0.0:3100/mcp
+```
+
+**On the client (Claude Code):**
+
+```bash
+claude mcp add credential-gate \
+  --transport http \
+  --url http://<server-ip>:3100/mcp
+```
+
+Replace `<server-ip>` with the server's IP or hostname. If running
+behind a reverse proxy, point to the proxy URL instead.
+
+**Health check:**
+
+```bash
+curl http://<server-ip>:3100/health
+# => {"status":"ok"}
 ```
 
 ## Usage
