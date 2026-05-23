@@ -1,10 +1,17 @@
 import { appSchema } from "./schemas/app.js";
 import type { AppConfig } from "./schemas/app.js";
+export type { AppConfig };
 
-export type { AppConfig } from "./schemas/app.js";
+function parseIntOrDefault(value: string | undefined, fallback: number): number {
+  if (value === undefined) {
+    return fallback;
+  }
+  const parsed = parseInt(value, 10);
+  return Number.isNaN(parsed) ? fallback : parsed;
+}
 
 export function loadConfig(): AppConfig {
-  const timeoutSec = parseInt(process.env.APPROVAL_TIMEOUT ?? "60", 10);
+  const timeoutSec = parseIntOrDefault(process.env.APPROVAL_TIMEOUT, 60);
 
   return appSchema.parse({
     approvalTimeoutMs: timeoutSec * 1000,
@@ -12,6 +19,6 @@ export function loadConfig(): AppConfig {
     notificationProvider: process.env.NOTIFICATION_PROVIDER ?? "telegram",
     requireApprovalForSearch: process.env.REQUIRE_APPROVAL_FOR_SEARCH === "true",
     transport: process.env.MCP_TRANSPORT ?? "stdio",
-    httpPort: parseInt(process.env.MCP_PORT ?? "3100", 10),
+    httpPort: parseIntOrDefault(process.env.MCP_PORT, 3100),
   });
 }

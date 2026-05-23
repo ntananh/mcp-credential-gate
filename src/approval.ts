@@ -10,6 +10,10 @@ interface PendingRequest {
 
 const MAX_PENDING = 3;
 
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 export class ApprovalStateMachine {
   private readonly notifier: NotificationProvider;
   private readonly vault: VaultProvider;
@@ -38,7 +42,13 @@ export class ApprovalStateMachine {
     }
 
     const requestId = randomUUID();
-    await this.notifier.sendApprovalRequest("search_vault", context, "", requestId);
+
+    try {
+      await this.notifier.sendApprovalRequest("search_vault", context, "", requestId);
+    } catch (err) {
+      console.error("[approval] Failed to send search approval notification:", err);
+      return "denied";
+    }
 
     return this.waitForApproval(requestId);
   }
@@ -65,7 +75,7 @@ export class ApprovalStateMachine {
       console.error(`[approval] Failed to send notification:`, err);
       return {
         state: "denied",
-        error: `Failed to send approval notification: ${err instanceof Error ? err.message : String(err)}`,
+        error: `Failed to send approval notification: ${errorMessage(err)}`,
       };
     }
 
@@ -93,7 +103,7 @@ export class ApprovalStateMachine {
     } catch (err) {
       return {
         state: "approved",
-        error: err instanceof Error ? err.message : String(err),
+        error: errorMessage(err),
       };
     }
   }
@@ -145,7 +155,7 @@ export class ApprovalStateMachine {
     const fieldMap: Record<string, string | undefined> = {
       password: item.login?.password,
       username: item.login?.username,
-      notes: item.notes ?? undefined,
+      notes: item.notes,
       uri: item.login?.uris?.[0]?.uri,
     };
 

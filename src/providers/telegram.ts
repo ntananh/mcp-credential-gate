@@ -13,32 +13,36 @@ export class TelegramProvider implements NotificationProvider {
     this.chatId = config.chatId;
 
     this.bot.on("callback_query", async (ctx) => {
-      const data =
-        "data" in ctx.callbackQuery ? ctx.callbackQuery.data : undefined;
-      if (!data) {
-        return;
+      try {
+        const data =
+          "data" in ctx.callbackQuery ? ctx.callbackQuery.data : undefined;
+        if (!data) {
+          return;
+        }
+
+        if (ctx.callbackQuery.message?.chat.id.toString() !== this.chatId) {
+          return;
+        }
+
+        const [action, requestId] = data.split(":");
+        if (!requestId || !this.responseCallback) {
+          await ctx.answerCbQuery("No handler registered.");
+          return;
+        }
+
+        const isApproved = action === "approve";
+        const label = isApproved ? "Approved" : "Denied";
+
+        await ctx.editMessageReplyMarkup(undefined);
+        const message = ctx.callbackQuery.message;
+        const originalText = "text" in message ? message.text : "";
+        await ctx.editMessageText(`${originalText}\n\n${label}`);
+        await ctx.answerCbQuery(label);
+
+        this.responseCallback(requestId, isApproved);
+      } catch (err) {
+        console.error("[telegram] Callback query error:", err);
       }
-
-      if (ctx.callbackQuery.message?.chat.id.toString() !== this.chatId) {
-        return;
-      }
-
-      const [action, requestId] = data.split(":");
-      if (!requestId || !this.responseCallback) {
-        await ctx.answerCbQuery("No handler registered.");
-        return;
-      }
-
-      const isApproved = action === "approve";
-      const label = isApproved ? "Approved" : "Denied";
-
-      await ctx.editMessageReplyMarkup(undefined);
-      const message = ctx.callbackQuery.message;
-      const originalText = "text" in message ? message.text : "";
-      await ctx.editMessageText(`${originalText}\n\n${label}`);
-      await ctx.answerCbQuery(label);
-
-      this.responseCallback(requestId, isApproved);
     });
   }
 
