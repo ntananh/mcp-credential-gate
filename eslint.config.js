@@ -49,6 +49,12 @@ export default tseslint.config(
     },
   },
   {
+    files: ["tests/**/*.test.ts"],
+    rules: {
+      "@typescript-eslint/unbound-method": "off",
+    },
+  },
+  {
     ignores: ["dist/", "node_modules/", "eslint.config.js"],
   },
 );
