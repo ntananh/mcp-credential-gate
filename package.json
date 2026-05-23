@@ -1,0 +1,40 @@
+{
+  "name": "mcp-credential-gate",
+  "version": "0.1.0",
+  "description": "MCP server for Bitwarden credentials with Telegram approval gate",
+  "type": "module",
+  "bin": {
+    "mcp-credential-gate": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "start": "node --env-file=.env dist/index.js",
+    "lint": "eslint src/",
+    "lint:fix": "eslint src/ --fix",
+    "inspect": "npx @modelcontextprotocol/inspector -- node --env-file=.env dist/index.js"
+  },
+  "keywords": [
+    "mcp",
+    "bitwarden",
+    "credential",
+    "approval",
+    "telegram"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "telegraf": "^4.16.3",
+    "zod": "^3.24.4"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.15.18",
+    "eslint": "^10.4.0",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.59.4"
+  }
+}
