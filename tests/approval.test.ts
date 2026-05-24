@@ -8,6 +8,7 @@ function createMockNotifier(): NotificationProvider & { simulateResponse: (reque
 
   return {
     sendApprovalRequest: vi.fn<NotificationProvider["sendApprovalRequest"]>().mockResolvedValue(undefined),
+    cancelRequest: vi.fn<NotificationProvider["cancelRequest"]>().mockResolvedValue(undefined),
     onResponse(cb: ResponseCallback) {
       callback = cb;
     },
@@ -76,6 +77,17 @@ describe("ApprovalStateMachine", () => {
       await vi.advanceTimersByTimeAsync(5001);
 
       expect(await promise).toBe("timeout");
+    });
+
+    it("calls cancelRequest on timeout", async () => {
+      const promise = machine.requestApproval("test context");
+      await vi.advanceTimersByTimeAsync(0);
+
+      const requestId = lastRequestId(notifier);
+      await vi.advanceTimersByTimeAsync(5001);
+
+      await promise;
+      expect(notifier.cancelRequest).toHaveBeenCalledWith(requestId);
     });
 
     it("denies when notification fails to send", async () => {
@@ -224,6 +236,17 @@ describe("ApprovalStateMachine", () => {
 
       expect(await p1).toBe("timeout");
       expect(await p2).toBe("timeout");
+    });
+
+    it("calls cancelRequest for all pending requests", async () => {
+      void machine.requestApproval("ctx 1");
+      await vi.advanceTimersByTimeAsync(0);
+      void machine.requestApproval("ctx 2");
+      await vi.advanceTimersByTimeAsync(0);
+
+      machine.cleanup();
+
+      expect(notifier.cancelRequest).toHaveBeenCalledTimes(2);
     });
   });
 

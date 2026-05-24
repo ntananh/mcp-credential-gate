@@ -6,7 +6,9 @@ export interface NotificationProvider {
     context: string,
     field: string,
     requestId: string,
+    timeoutMs: number,
   ): Promise<void>;
+  cancelRequest(requestId: string): Promise<void>;
   onResponse(callback: ResponseCallback): void;
   start(): Promise<void>;
   stop(): void;

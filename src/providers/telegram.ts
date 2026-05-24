@@ -3,9 +3,34 @@ import { telegramSchema } from "../schemas/telegram.js";
 import type { TelegramConfig } from "../schemas/telegram.js";
 import type { NotificationProvider, ResponseCallback } from "../types/notification.js";
 
+const COUNTDOWN_INTERVAL_MS = 10_000;
+const PROGRESS_BAR_LENGTH = 20;
+
+interface ActiveRequest {
+  readonly messageId: number;
+  readonly expiresAt: number;
+  readonly baseText: string;
+  readonly keyboard: ReturnType<typeof Markup.inlineKeyboard>;
+  readonly interval: ReturnType<typeof setInterval>;
+}
+
+function buildProgressBar(remainingMs: number, totalMs: number): string {
+  const fraction = Math.max(0, remainingMs / totalMs);
+  const filled = Math.round(fraction * PROGRESS_BAR_LENGTH);
+  const empty = PROGRESS_BAR_LENGTH - filled;
+  return "▓".repeat(filled) + "░".repeat(empty);
+}
+
+function formatCountdown(remainingMs: number, totalMs: number): string {
+  const remainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
+  const bar = buildProgressBar(remainingMs, totalMs);
+  return `⏳ ${remainingSec}s remaining\n${bar}`;
+}
+
 export class TelegramProvider implements NotificationProvider {
   private readonly bot: Telegraf;
   private readonly chatId: string;
+  private readonly activeRequests = new Map<string, ActiveRequest>();
   private responseCallback?: ResponseCallback;
 
   private constructor(config: TelegramConfig) {
@@ -30,14 +55,17 @@ export class TelegramProvider implements NotificationProvider {
           return;
         }
 
+        this.clearCountdown(requestId);
+
         const isApproved = action === "approve";
-        const label = isApproved ? "Approved" : "Denied";
+        const label = isApproved ? "✅ Approved" : "❌ Denied";
 
         await ctx.editMessageReplyMarkup(undefined);
         const message = ctx.callbackQuery.message;
         const originalText = "text" in message ? message.text : "";
-        await ctx.editMessageText(`${originalText}\n\n${label}`);
-        await ctx.answerCbQuery(label);
+        const baseText = this.stripCountdown(originalText);
+        await ctx.editMessageText(`${baseText}\n\n${label}`);
+        await ctx.answerCbQuery(isApproved ? "Approved" : "Denied");
 
         this.responseCallback(requestId, isApproved);
       } catch (err) {
@@ -62,9 +90,10 @@ export class TelegramProvider implements NotificationProvider {
     context: string,
     field: string,
     requestId: string,
+    timeoutMs: number,
   ): Promise<void> {
-    const message = [
-      "Credential Request",
+    const baseText = [
+      "🔐 Credential Request",
       "",
       `Item: ${itemName}`,
       `Field: ${field}`,
@@ -73,12 +102,49 @@ export class TelegramProvider implements NotificationProvider {
       `Request: ${requestId.slice(0, 8)}`,
     ].join("\n");
 
+    const countdown = formatCountdown(timeoutMs, timeoutMs);
+    const fullText = `${baseText}\n\n${countdown}`;
+
     const keyboard = Markup.inlineKeyboard([
-      Markup.button.callback("Approve", `approve:${requestId}`),
-      Markup.button.callback("Deny", `deny:${requestId}`),
+      Markup.button.callback("✅ Approve", `approve:${requestId}`),
+      Markup.button.callback("❌ Deny", `deny:${requestId}`),
     ]);
 
-    await this.bot.telegram.sendMessage(this.chatId, message, keyboard);
+    const sent = await this.bot.telegram.sendMessage(this.chatId, fullText, keyboard);
+
+    const expiresAt = Date.now() + timeoutMs;
+
+    const interval = setInterval(() => {
+      void this.updateCountdown(requestId, timeoutMs);
+    }, COUNTDOWN_INTERVAL_MS);
+
+    this.activeRequests.set(requestId, {
+      messageId: sent.message_id,
+      expiresAt,
+      baseText,
+      keyboard,
+      interval,
+    });
+  }
+
+  async cancelRequest(requestId: string): Promise<void> {
+    const request = this.activeRequests.get(requestId);
+    if (!request) {
+      return;
+    }
+
+    this.clearCountdown(requestId);
+
+    try {
+      await this.bot.telegram.editMessageText(
+        this.chatId,
+        request.messageId,
+        undefined,
+        `${request.baseText}\n\n⏰ Expired`,
+      );
+    } catch (err) {
+      console.error("[telegram] Failed to update expired message:", err);
+    }
   }
 
   async start(): Promise<void> {
@@ -94,6 +160,53 @@ export class TelegramProvider implements NotificationProvider {
   }
 
   stop(): void {
+    for (const [requestId] of this.activeRequests) {
+      this.clearCountdown(requestId);
+    }
     this.bot.stop();
+  }
+
+  private clearCountdown(requestId: string): void {
+    const request = this.activeRequests.get(requestId);
+    if (request) {
+      clearInterval(request.interval);
+      this.activeRequests.delete(requestId);
+    }
+  }
+
+  private stripCountdown(text: string): string {
+    return text.replace(/\n\n⏳ \d+s remaining\n[▓░]+$/, "");
+  }
+
+  private async updateCountdown(requestId: string, totalMs: number): Promise<void> {
+    const request = this.activeRequests.get(requestId);
+    if (!request) {
+      return;
+    }
+
+    const remainingMs = request.expiresAt - Date.now();
+    if (remainingMs <= 0) {
+      this.clearCountdown(requestId);
+      return;
+    }
+
+    const countdown = formatCountdown(remainingMs, totalMs);
+    const fullText = `${request.baseText}\n\n${countdown}`;
+
+    try {
+      await this.bot.telegram.editMessageText(
+        this.chatId,
+        request.messageId,
+        undefined,
+        fullText,
+        request.keyboard,
+      );
+    } catch (err) {
+      // Telegram returns 400 if message content hasn't changed
+      const message = err instanceof Error ? err.message : String(err);
+      if (!message.includes("message is not modified")) {
+        console.error("[telegram] Failed to update countdown:", err);
+      }
+    }
   }
 }

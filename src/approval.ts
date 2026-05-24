@@ -44,7 +44,7 @@ export class ApprovalStateMachine {
     const requestId = randomUUID();
 
     try {
-      await this.notifier.sendApprovalRequest("search_vault", context, "", requestId);
+      await this.notifier.sendApprovalRequest("search_vault", context, "", requestId, this.timeoutMs);
     } catch (err) {
       console.error("[approval] Failed to send search approval notification:", err);
       return "denied";
@@ -69,7 +69,7 @@ export class ApprovalStateMachine {
 
     console.error(`[approval] Sending approval request ${requestId.slice(0, 8)} for "${name}" (${field})`);
     try {
-      await this.notifier.sendApprovalRequest(name, context, field, requestId);
+      await this.notifier.sendApprovalRequest(name, context, field, requestId, this.timeoutMs);
       console.error(`[approval] Notification sent, waiting for response...`);
     } catch (err) {
       console.error(`[approval] Failed to send notification:`, err);
@@ -109,8 +109,9 @@ export class ApprovalStateMachine {
   }
 
   cleanup(): void {
-    for (const [, request] of this.pending) {
+    for (const [requestId, request] of this.pending) {
       clearTimeout(request.timer);
+      void this.notifier.cancelRequest(requestId);
       request.resolve("timeout");
     }
     this.pending.clear();
@@ -120,6 +121,7 @@ export class ApprovalStateMachine {
     return new Promise<ApprovalState>((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
+        void this.notifier.cancelRequest(requestId);
         resolve("timeout");
       }, this.timeoutMs);
 
