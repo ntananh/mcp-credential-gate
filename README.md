@@ -4,11 +4,42 @@ MCP server for password vault credentials with a human approval gate.
 When an AI agent requests a credential, you get a notification with
 Approve/Deny buttons.
 
+```mermaid
+sequenceDiagram
+    participant Agent as AI Agent
+    participant MCP as MCP Server
+    participant Notify as Telegram
+    participant User as Your Phone
+    participant Vault as Bitwarden
+
+    Agent->>MCP: get_credential(name, context, field)
+    MCP->>Notify: Send approval request
+    Notify->>User: 🔔 Approve / Deny
+    User->>Notify: ✅ Approve
+    Notify->>MCP: Approved
+    MCP->>Vault: Fetch credential
+    Vault->>MCP: Credential data
+    MCP->>Agent: Return credential
 ```
-AI Agent  -->  MCP Server  -->  Notification  -->  Your phone
-                                   <-- Approve/Deny <--
-             MCP Server  -->  Vault provider  -->  credential returned
+
+## Architecture
+
+```mermaid
+graph LR
+    A[AI Agent] -->|MCP protocol| G[Gate]
+    G -->|approval request| T[Telegram]
+    T -->|approve/deny| G
+    G -->|fetch credential| V[Bitwarden]
+    G -.->|optional| B[Bridge]
+    B -->|execute on host| H[Browser / CLI]
 ```
+
+The project is a monorepo with two packages:
+
+| Package | Description |
+| ------- | ----------- |
+| `packages/gate` | MCP server — vault search, credential retrieval, Telegram approval |
+| `packages/bridge` | Host-side executor — runs actions with retrieved credentials (browser fill, CLI) |
 
 ## Prerequisites
 
