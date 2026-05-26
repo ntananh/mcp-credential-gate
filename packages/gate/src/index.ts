@@ -19,12 +19,21 @@ import type { NotificationProvider } from "./types/notification.js";
 import { TtlCache } from "./cache.js";
 import { rejectNullBytes, sanitizeContext } from "./sanitize.js";
 import { BridgeClient } from "./bridge-client.js";
+import { deriveRemoteExecTarget, scrubUri } from "./utils.js";
 
 const SEARCH_CACHE_TTL_MS = 30_000;
 const SEARCH_CACHE_MAX_SIZE = 1_000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX = 10;
+const RATE_LIMIT_MAX_PER_TOOL: Record<string, number> = {
+  search_vault: 10,
+  get_metadata: 10,
+  remote_exec: 5,
+  api_action: 10,
+  browser_action: 3,
+};
+const RATE_LIMIT_GLOBAL_MAX = 20;
 const MAX_SESSIONS = 100;
+
 const raw: unknown = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf-8"));
 const pkg = z.object({ name: z.string(), version: z.string() }).parse(raw);
 
@@ -61,27 +70,42 @@ const notifier = createNotificationProvider(config.notificationProvider, config.
 const searchCache = new TtlCache<string, SearchResult[]>(SEARCH_CACHE_TTL_MS, SEARCH_CACHE_MAX_SIZE);
 const rateCounts = new Map<string, { count: number; resetAt: number }>();
 const sessionIps = new Map<string, string>();
-const approval = new ApprovalStateMachine(
-  notifier,
-  vault,
-  config.approvalTimeoutMs,
-);
+const approval = new ApprovalStateMachine(notifier, config.approvalTimeoutMs);
 const bridgeClient = config.bridgeUrl && config.bridgeHmacSecret
   ? new BridgeClient(config.bridgeUrl, config.bridgeHmacSecret, config.bridgeTlsCa)
   : undefined;
 
-function checkRateLimit(key: string): boolean {
+function checkRateLimit(tool: string): boolean {
   const now = Date.now();
-  const entry = rateCounts.get(key);
 
-  if (!entry || now > entry.resetAt) {
-    rateCounts.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
-    pruneExpiredRateCounts(now);
-    return true;
+  // Read both counts before mutating either — prevents partial-increment on global failure.
+  const toolMax = RATE_LIMIT_MAX_PER_TOOL[tool] ?? 10;
+  const toolKey = `tool:${tool}`;
+  const toolEntry = rateCounts.get(toolKey);
+  const toolCount = toolEntry && now <= toolEntry.resetAt ? toolEntry.count : 0;
+  const toolResetAt = toolEntry && now <= toolEntry.resetAt
+    ? toolEntry.resetAt
+    : now + RATE_LIMIT_WINDOW_MS;
+
+  const globalEntry = rateCounts.get("global");
+  const globalCount = globalEntry && now <= globalEntry.resetAt ? globalEntry.count : 0;
+  const globalResetAt = globalEntry && now <= globalEntry.resetAt
+    ? globalEntry.resetAt
+    : now + RATE_LIMIT_WINDOW_MS;
+
+  if (toolCount >= toolMax || globalCount >= RATE_LIMIT_GLOBAL_MAX) {
+    return false;
   }
 
-  entry.count += 1;
-  return entry.count <= RATE_LIMIT_MAX;
+  // Both limits pass — commit increments atomically.
+  rateCounts.set(toolKey, { count: toolCount + 1, resetAt: toolResetAt });
+  rateCounts.set("global", { count: globalCount + 1, resetAt: globalResetAt });
+
+  if (toolCount === 0) {
+    pruneExpiredRateCounts(now);
+  }
+
+  return true;
 }
 
 function pruneExpiredRateCounts(now: number): void {
@@ -97,7 +121,7 @@ function registerTools(mcpServer: McpServer): void {
     "search_vault",
     {
       title: "Search Vault",
-      description: "Search the password vault for items by keyword. Returns item names, IDs, and usernames only — no secrets are returned. Always search first before calling get_credential to find the correct item ID.",
+      description: "Search the password vault by keyword. Returns item names and IDs only — no secrets. Call this first to find the item ID before using other tools.",
       inputSchema: {
         query: z.string().describe("Search term to find vault items"),
       },
@@ -107,6 +131,10 @@ function registerTools(mcpServer: McpServer): void {
       },
     },
     async ({ query }) => {
+      if (!checkRateLimit("search_vault")) {
+        return textResult("Rate limit exceeded. Try again later.", true);
+      }
+
       try {
         rejectNullBytes(query, "query");
       } catch {
@@ -114,12 +142,9 @@ function registerTools(mcpServer: McpServer): void {
       }
 
       if (config.requireApprovalForSearch) {
-        const state = await approval.requestApproval(`Search vault for: "${query}"`);
-        if (state === "denied") {
+        const state = await approval.requestSimpleApproval(`Search vault for: "${sanitizeContext(query)}"`);
+        if (state !== "approved") {
           return textResult("Search request denied.", true);
-        }
-        if (state === "timeout") {
-          return textResult("Search request timed out.", true);
         }
       }
 
@@ -132,10 +157,7 @@ function registerTools(mcpServer: McpServer): void {
         if (results.length === 0) {
           return textResult(`No items found for "${query}".`);
         }
-
-        const lines = results.map(
-          (r) => `- ${r.name} (ID: ${r.id})${r.username ? ` [${r.username}]` : ""}`,
-        );
+        const lines = results.map((r) => `- ${r.name} (ID: ${r.id})`);
         return textResult(`Found ${results.length} item(s):\n${lines.join("\n")}`);
       } catch (err) {
         console.error("[search_vault] Search failed:", err);
@@ -144,115 +166,132 @@ function registerTools(mcpServer: McpServer): void {
     },
   );
 
-  if (!config.disableGetCredential) {
-    mcpServer.registerTool(
-      "get_credential",
-      {
-        title: "Get Credential (Deprecated)",
-        description: "DEPRECATED: Prefer execute_with_credential for better security. Request a credential from the password vault. Sends a Telegram notification for user approval and waits for a response. Use search_vault first to find the item ID. Provide a clear context explaining why the credential is needed — the user sees this in the approval notification.",
-        inputSchema: {
-          name: z.string().describe("Item name or ID from search_vault results"),
-          context: z.string().describe("Clear explanation of why this credential is needed (e.g., 'Deploying app to staging server'). Shown to user in approval notification."),
-          field: z
-            .enum(["password", "username", "totp", "notes", "uri", "all"])
-            .default("password")
-            .describe("Which field to return"),
-        },
-        annotations: {
-          readOnlyHint: true,
-        },
+  mcpServer.registerTool(
+    "get_metadata",
+    {
+      title: "Get Metadata",
+      description: "Get non-secret metadata for a vault item. Returns name or username immediately. Returns URI only after Telegram approval (URIs may contain embedded credentials). Rejects all secret fields — use remote_exec or api_action to act on secrets.",
+      inputSchema: {
+        itemId: z.string().describe("Item ID from search_vault"),
+        field: z.enum(["name", "username", "uri"]).describe("Metadata field to retrieve"),
+        context: z.string().optional().describe("Why this metadata is needed (shown in approval for uri)"),
       },
-      async ({ name, context, field }) => {
-        if (!checkRateLimit("global")) {
-          return textResult("Rate limit exceeded. Try again later.", true);
-        }
-
-        const result = await approval.requestCredential(name, context, field);
-
-        if (result.error) {
-          return textResult(result.error, true);
-        }
-
-        return textResult(result.data ?? "");
+      annotations: {
+        readOnlyHint: true,
       },
-    );
-  }
+    },
+    async ({ itemId, field, context }) => {
+      if (!checkRateLimit("get_metadata")) {
+        return textResult("Rate limit exceeded. Try again later.", true);
+      }
+
+      try {
+        rejectNullBytes(itemId, "itemId");
+        if (context) rejectNullBytes(context, "context");
+      } catch {
+        return textResult("Invalid input.", true);
+      }
+
+      if (field === "uri") {
+        const state = await approval.requestMetadataApproval(
+          itemId,
+          "uri",
+          context ? sanitizeContext(context) : "Agent requested URI",
+        );
+        if (state !== "approved") {
+          return textResult("Request denied.", true);
+        }
+      }
+
+      try {
+        const item = await vault.getItem(itemId);
+        if (field === "name") {
+          return textResult(item.name);
+        }
+        if (field === "username") {
+          return textResult(item.login?.username ?? `No username on "${itemId}".`);
+        }
+        if (field === "uri") {
+          const uri = item.login?.uris?.[0]?.uri;
+          if (!uri) {
+            return textResult(`No URI on "${itemId}".`);
+          }
+          return textResult(scrubUri(uri));
+        }
+        return textResult(`Unknown field: ${field}`, true);
+      } catch (err) {
+        console.error("[get_metadata] Vault fetch failed:", err);
+        return textResult("Vault lookup failed.", true);
+      }
+    },
+  );
 
   if (bridgeClient) {
-    const fillStepSchema = z.object({
-      selector: z.string().describe("CSS selector for the element"),
-      action: z.enum(["fill", "click", "submit"]).describe("Action to perform"),
-      credentialField: z.string().optional().describe("Which credential field to use for fill (e.g., 'password', 'username')"),
-    });
-
     mcpServer.registerTool(
-      "execute_with_credential",
+      "remote_exec",
       {
-        title: "Execute with Credential",
-        description: "Execute a command or fill a browser form using a vault credential. The credential is never returned — only the command output or execution result. Use search_vault first to find the item ID.",
+        title: "Remote Execute",
+        description: "Execute a CLI command using a vault credential. The credential is injected as an environment variable and never returned to you — only the command output is returned. Always use search_vault first to find the item ID.",
         inputSchema: {
-          name: z.string().describe("Item name or ID from search_vault results"),
-          context: z.string().describe("Why this credential is needed. Shown to user in approval notification."),
-          field: z.enum(["password", "username", "totp"]).default("password").describe("Which credential field to use"),
-          executor: z.enum(["exec", "browser-fill"]).describe("Execution method"),
-          command: z.string().optional().describe("Command to execute (exec only)"),
-          args: z.array(z.string()).optional().describe("Command arguments (exec only)"),
-          stdinCredential: z.boolean().optional().describe("Pipe credential to stdin (exec only)"),
-          envCredentialKey: z.string().optional().describe("Env var name for credential (exec only)"),
-          url: z.string().optional().describe("Target URL (browser-fill only)"),
-          steps: z.array(fillStepSchema).optional().describe("Fill steps (browser-fill only)"),
+          itemId: z.string().describe("Item ID from search_vault"),
+          field: z.enum(["password", "username"]).default("password").describe("Which credential field to use"),
+          context: z.string().describe("Why this command needs the credential. Shown to the user in the Telegram approval."),
+          command: z.string().describe("Command to execute (must be in bridge allowlist)"),
+          args: z.array(z.string()).default([]).describe("Command arguments. Must include a hostname like user@host."),
+          credentialAs: z.enum([
+            "SSHPASS", "PGPASSWORD", "MYSQL_PWD", "API_KEY",
+            "TOKEN", "AWS_SECRET_ACCESS_KEY", "DATABASE_URL",
+          ]).describe("Environment variable name to inject the credential into"),
         },
       },
-      async ({ name, context, field, executor, command, args, stdinCredential, envCredentialKey, url, steps }) => {
-        if (!checkRateLimit("global")) {
+      async ({ itemId, field, context, command, args, credentialAs }) => {
+        if (!checkRateLimit("remote_exec")) {
           return textResult("Rate limit exceeded. Try again later.", true);
         }
 
         try {
-          rejectNullBytes(name, "name");
+          rejectNullBytes(itemId, "itemId");
           rejectNullBytes(context, "context");
+          rejectNullBytes(command, "command");
         } catch {
           return textResult("Invalid input.", true);
         }
 
+        const target = deriveRemoteExecTarget(args);
+        if (!target) {
+          return textResult(
+            "Cannot derive target hostname from args. Include a hostname like user@host.example.com.",
+            true,
+          );
+        }
+
         const safeContext = sanitizeContext(context);
-        const execDetail = executor === "exec"
-          ? `Command: ${command ?? "?"} ${(args ?? []).join(" ")}`
-          : `URL: ${url ?? "?"}`;
-        const approvalContext = `${safeContext}\n\nExecutor: ${executor}\n${execDetail}`;
+        const execDetail = `${command} ${args.join(" ")}`.trim();
 
-        const approvalState = await approval.requestExecuteApproval(name, approvalContext, field);
-        if (approvalState === "denied") {
-          return textResult("Request denied.", true);
-        }
-        if (approvalState === "timeout") {
-          return textResult("Request timed out.", true);
-        }
+        const state = await approval.requestExecuteApproval({
+          itemName: itemId,
+          field,
+          tool: "remote_exec",
+          target,
+          execDetail,
+          context: safeContext,
+        });
 
-        const requestId = randomUUID();
-        const timestamp = Date.now();
+        if (state === "denied") return textResult("Request denied.", true);
+        if (state === "timeout") return textResult("Request timed out.", true);
 
         try {
           const response = await bridgeClient.execute({
-            requestId,
-            itemId: name,
+            requestId: randomUUID(),
+            itemId,
             field,
-            executor,
-            execConfig: executor === "exec" ? {
-              command: command ?? "",
-              args: args ?? [],
-              stdinCredential,
-              envCredentialKey,
-            } : undefined,
-            browserConfig: executor === "browser-fill" ? {
-              url: url ?? "",
-              steps: (steps ?? []).map((s) => ({
-                selector: s.selector,
-                action: s.action,
-                credentialField: s.credentialField,
-              })),
-            } : undefined,
-            timestamp,
+            executor: "exec",
+            execConfig: {
+              command,
+              args,
+              envCredentialKey: credentialAs,
+            },
+            timestamp: Date.now(),
           });
 
           if (!response.success) {
@@ -260,15 +299,95 @@ function registerTools(mcpServer: McpServer): void {
           }
 
           const parts: string[] = [];
-          if (response.stdout) {
-            parts.push(response.stdout);
-          }
-          if (response.stderr) {
-            parts.push(`[stderr] ${response.stderr}`);
-          }
+          if (response.stdout) parts.push(response.stdout);
+          if (response.stderr) parts.push(`[stderr] ${response.stderr}`);
           return textResult(parts.join("\n") || "Executed successfully.");
         } catch (err) {
-          console.error("[execute_with_credential] Bridge call failed:", err);
+          console.error("[remote_exec] Bridge call failed:", err);
+          return textResult("Bridge execution failed.", true);
+        }
+      },
+    );
+
+    mcpServer.registerTool(
+      "api_action",
+      {
+        title: "API Action",
+        description: "Make an HTTPS request using a vault credential injected into the Authorization header. The credential is never returned — only the response body. Always use search_vault first to find the item ID.",
+        inputSchema: {
+          itemId: z.string().describe("Item ID from search_vault"),
+          field: z.enum(["password", "username"]).default("password").describe("Which credential field to inject"),
+          context: z.string().describe("Why this API call needs the credential. Shown to the user in the Telegram approval."),
+          method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("GET").describe("HTTP method"),
+          url: z.string().url().describe("Target URL (must be HTTPS)"),
+          authHeader: z.string().optional().describe("Authorization header template. Use {{credential}} as placeholder, e.g. 'Bearer {{credential}}'"),
+          body: z.string().optional().describe("Request body template. Use {{credential}} as placeholder if needed."),
+          contentType: z.string().optional().describe("Content-Type header for requests with a body"),
+        },
+      },
+      async ({ itemId, field, context, method, url, authHeader, body, contentType }) => {
+        if (!checkRateLimit("api_action")) {
+          return textResult("Rate limit exceeded. Try again later.", true);
+        }
+
+        try {
+          rejectNullBytes(itemId, "itemId");
+          rejectNullBytes(context, "context");
+          rejectNullBytes(url, "url");
+        } catch {
+          return textResult("Invalid input.", true);
+        }
+
+        let parsedUrl: URL;
+        try {
+          parsedUrl = new URL(url);
+        } catch {
+          return textResult("Invalid URL.", true);
+        }
+
+        if (parsedUrl.protocol !== "https:") {
+          return textResult("api_action requires HTTPS. Plain HTTP is not allowed.", true);
+        }
+
+        const target = parsedUrl.hostname;
+        const safeContext = sanitizeContext(context);
+        const execDetail = `${method} ${url}`;
+
+        const state = await approval.requestExecuteApproval({
+          itemName: itemId,
+          field,
+          tool: "api_action",
+          target,
+          execDetail,
+          context: safeContext,
+        });
+
+        if (state === "denied") return textResult("Request denied.", true);
+        if (state === "timeout") return textResult("Request timed out.", true);
+
+        try {
+          const response = await bridgeClient.execute({
+            requestId: randomUUID(),
+            itemId,
+            field,
+            executor: "api",
+            apiConfig: {
+              method,
+              url,
+              authHeader,
+              body,
+              contentType,
+            },
+            timestamp: Date.now(),
+          });
+
+          if (!response.success) {
+            return textResult(response.error ?? "API call failed.", true);
+          }
+
+          return textResult(response.stdout ?? "Success.");
+        } catch (err) {
+          console.error("[api_action] Bridge call failed:", err);
           return textResult("Bridge execution failed.", true);
         }
       },

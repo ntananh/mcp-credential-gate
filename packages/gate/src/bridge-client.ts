@@ -8,18 +8,24 @@ interface BridgeRequest {
   readonly requestId: string;
   readonly itemId: string;
   readonly field: string;
-  readonly executor: "exec" | "browser-fill";
+  readonly executor: "exec" | "browser-fill" | "api";
   readonly execConfig?: {
     readonly command: string;
     readonly args: readonly string[];
     readonly stdinCredential?: boolean;
     readonly envCredentialKey?: string;
-    readonly cwd?: string;
     readonly timeoutMs?: number;
   };
   readonly browserConfig?: {
     readonly url: string;
     readonly steps: readonly { selector: string; action: string; credentialField?: string }[];
+  };
+  readonly apiConfig?: {
+    readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+    readonly url: string;
+    readonly authHeader?: string;
+    readonly body?: string;
+    readonly contentType?: string;
   };
   readonly timestamp: number;
 }

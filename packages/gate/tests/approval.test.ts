@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ApprovalStateMachine } from "../src/approval.js";
 import type { NotificationProvider, ResponseCallback } from "../src/types/notification.js";
-import type { VaultProvider } from "../src/types/vault.js";
 
 function createMockNotifier(): NotificationProvider & { simulateResponse: (requestId: string, approved: boolean) => void } {
   let callback: ResponseCallback | undefined;
@@ -20,34 +19,19 @@ function createMockNotifier(): NotificationProvider & { simulateResponse: (reque
   };
 }
 
-function createMockVault(overrides: Partial<VaultProvider> = {}): VaultProvider {
-  return {
-    search: vi.fn<VaultProvider["search"]>().mockResolvedValue([]),
-    getItem: vi.fn<VaultProvider["getItem"]>().mockResolvedValue({
-      id: "item-1",
-      name: "test-item",
-      login: { username: "user", password: "secret123" },
-    }),
-    getTotp: vi.fn<VaultProvider["getTotp"]>().mockResolvedValue("123456"),
-    ...overrides,
-  };
-}
-
 function lastRequestId(notifier: ReturnType<typeof createMockNotifier>): string {
   const calls = vi.mocked(notifier.sendApprovalRequest).mock.calls;
-  return calls[calls.length - 1][3];
+  return calls[calls.length - 1][0].requestId;
 }
 
 describe("ApprovalStateMachine", () => {
   let notifier: ReturnType<typeof createMockNotifier>;
-  let vault: VaultProvider;
   let machine: ApprovalStateMachine;
 
   beforeEach(() => {
     vi.useFakeTimers();
     notifier = createMockNotifier();
-    vault = createMockVault();
-    machine = new ApprovalStateMachine(notifier, vault, 5000);
+    machine = new ApprovalStateMachine(notifier, 5000);
   });
 
   afterEach(() => {
@@ -55,9 +39,9 @@ describe("ApprovalStateMachine", () => {
     vi.useRealTimers();
   });
 
-  describe("requestApproval", () => {
+  describe("requestSimpleApproval", () => {
     it("resolves to approved when user approves", async () => {
-      const promise = machine.requestApproval("test context");
+      const promise = machine.requestSimpleApproval("test context");
       await vi.advanceTimersByTimeAsync(0);
 
       notifier.simulateResponse(lastRequestId(notifier), true);
@@ -65,7 +49,7 @@ describe("ApprovalStateMachine", () => {
     });
 
     it("resolves to denied when user denies", async () => {
-      const promise = machine.requestApproval("test context");
+      const promise = machine.requestSimpleApproval("test context");
       await vi.advanceTimersByTimeAsync(0);
 
       notifier.simulateResponse(lastRequestId(notifier), false);
@@ -73,14 +57,14 @@ describe("ApprovalStateMachine", () => {
     });
 
     it("resolves to timeout when no response", async () => {
-      const promise = machine.requestApproval("test context");
+      const promise = machine.requestSimpleApproval("test context");
       await vi.advanceTimersByTimeAsync(5001);
 
       expect(await promise).toBe("timeout");
     });
 
     it("calls cancelRequest on timeout", async () => {
-      const promise = machine.requestApproval("test context");
+      const promise = machine.requestSimpleApproval("test context");
       await vi.advanceTimersByTimeAsync(0);
 
       const requestId = lastRequestId(notifier);
@@ -93,167 +77,132 @@ describe("ApprovalStateMachine", () => {
     it("denies when notification fails to send", async () => {
       vi.mocked(notifier.sendApprovalRequest).mockRejectedValueOnce(new Error("network error"));
 
-      const result = await machine.requestApproval("test context");
+      const result = await machine.requestSimpleApproval("test context");
       expect(result).toBe("denied");
     });
 
     it("denies when too many pending requests", async () => {
-      void machine.requestApproval("req 1");
+      void machine.requestSimpleApproval("req 1");
       await vi.advanceTimersByTimeAsync(0);
-      void machine.requestApproval("req 2");
+      void machine.requestSimpleApproval("req 2");
       await vi.advanceTimersByTimeAsync(0);
-      void machine.requestApproval("req 3");
+      void machine.requestSimpleApproval("req 3");
       await vi.advanceTimersByTimeAsync(0);
 
-      const result = await machine.requestApproval("req 4 (over limit)");
+      const result = await machine.requestSimpleApproval("req 4 (over limit)");
       expect(result).toBe("denied");
     });
   });
 
-  describe("requestCredential", () => {
-    it("returns password on approval", async () => {
-      const promise = machine.requestCredential("item-1", "deploy", "password");
+  describe("requestExecuteApproval", () => {
+    const baseParams = {
+      itemName: "staging-server",
+      field: "password",
+      tool: "remote_exec" as const,
+      target: "staging.example.com",
+      execDetail: "ssh admin@staging.example.com ./deploy.sh",
+      context: "Deploy app to staging",
+    };
+
+    it("resolves to approved when user approves", async () => {
+      const promise = machine.requestExecuteApproval(baseParams);
       await vi.advanceTimersByTimeAsync(0);
 
       notifier.simulateResponse(lastRequestId(notifier), true);
-      const result = await promise;
-      expect(result.state).toBe("approved");
-      expect(result.data).toBe("secret123");
+      expect(await promise).toBe("approved");
     });
 
-    it("returns username field", async () => {
-      const promise = machine.requestCredential("item-1", "deploy", "username");
-      await vi.advanceTimersByTimeAsync(0);
-
-      notifier.simulateResponse(lastRequestId(notifier), true);
-      const result = await promise;
-      expect(result.state).toBe("approved");
-      expect(result.data).toBe("user");
-    });
-
-    it("returns totp from vault", async () => {
-      const promise = machine.requestCredential("item-1", "deploy", "totp");
-      await vi.advanceTimersByTimeAsync(0);
-
-      notifier.simulateResponse(lastRequestId(notifier), true);
-      const result = await promise;
-      expect(result.state).toBe("approved");
-      expect(result.data).toBe("123456");
-    });
-
-    it("returns all fields as JSON", async () => {
-      const promise = machine.requestCredential("item-1", "deploy", "all");
-      await vi.advanceTimersByTimeAsync(0);
-
-      notifier.simulateResponse(lastRequestId(notifier), true);
-      const result = await promise;
-      expect(result.state).toBe("approved");
-      expect(result.data).toBeDefined();
-      const parsed = JSON.parse(result.data ?? "{}") as Record<string, unknown>;
-      expect(parsed).toHaveProperty("username", "user");
-      expect(parsed).toHaveProperty("password", "secret123");
-    });
-
-    it("returns denied with error message", async () => {
-      const promise = machine.requestCredential("item-1", "deploy", "password");
+    it("resolves to denied when user denies", async () => {
+      const promise = machine.requestExecuteApproval(baseParams);
       await vi.advanceTimersByTimeAsync(0);
 
       notifier.simulateResponse(lastRequestId(notifier), false);
-      const result = await promise;
-      expect(result.state).toBe("denied");
-      expect(result.error).toBe("Request denied.");
+      expect(await promise).toBe("denied");
     });
 
-    it("returns timeout with error message", async () => {
-      const promise = machine.requestCredential("item-1", "deploy", "password");
+    it("resolves to timeout when no response", async () => {
+      const promise = machine.requestExecuteApproval(baseParams);
       await vi.advanceTimersByTimeAsync(5001);
 
-      const result = await promise;
-      expect(result.state).toBe("timeout");
-      expect(result.error).toBe("Request timed out.");
+      expect(await promise).toBe("timeout");
     });
 
-    it("returns error when vault fetch fails after approval", async () => {
-      vault = createMockVault({
-        getItem: vi.fn<VaultProvider["getItem"]>().mockRejectedValue(new Error("vault locked")),
-      });
-      machine = new ApprovalStateMachine(notifier, vault, 5000);
-
-      const promise = machine.requestCredential("item-1", "deploy", "password");
+    it("includes structured data in approval request", async () => {
+      const promise = machine.requestExecuteApproval(baseParams);
       await vi.advanceTimersByTimeAsync(0);
-
-      notifier.simulateResponse(lastRequestId(notifier), true);
-      const result = await promise;
-      expect(result.state).toBe("approved");
-      expect(result.error).toBe("Vault lookup failed.");
-    });
-
-    it("returns error when field not found on item", async () => {
-      vault = createMockVault({
-        getItem: vi.fn<VaultProvider["getItem"]>().mockResolvedValue({ id: "item-1", name: "test-item" }),
-      });
-      machine = new ApprovalStateMachine(notifier, vault, 5000);
-
-      const promise = machine.requestCredential("item-1", "deploy", "uri");
-      await vi.advanceTimersByTimeAsync(0);
-
-      notifier.simulateResponse(lastRequestId(notifier), true);
-      const result = await promise;
-      expect(result.state).toBe("approved");
-      expect(result.error).toBe("Vault lookup failed.");
-    });
-
-    it("returns error when too many pending requests", async () => {
-      void machine.requestCredential("item-1", "ctx", "password");
-      await vi.advanceTimersByTimeAsync(0);
-      void machine.requestCredential("item-2", "ctx", "password");
-      await vi.advanceTimersByTimeAsync(0);
-      void machine.requestCredential("item-3", "ctx", "password");
-      await vi.advanceTimersByTimeAsync(0);
-
-      const result = await machine.requestCredential("item-4", "ctx", "password");
-      expect(result.state).toBe("denied");
-      expect(result.error).toContain("Too many pending");
-    });
-
-    it("returns error when notification fails", async () => {
-      vi.mocked(notifier.sendApprovalRequest).mockRejectedValueOnce(new Error("bot offline"));
-
-      const result = await machine.requestCredential("item-1", "deploy", "password");
-      expect(result.state).toBe("denied");
-      expect(result.error).toBe("Failed to send approval notification.");
-    });
-
-    it("rejects null bytes in name", async () => {
-      const result = await machine.requestCredential("item\x00inject", "deploy", "password");
-      expect(result.state).toBe("denied");
-      expect(result.error).toBe("Invalid input.");
-    });
-
-    it("rejects null bytes in context", async () => {
-      const result = await machine.requestCredential("item-1", "deploy\x00inject", "password");
-      expect(result.state).toBe("denied");
-      expect(result.error).toBe("Invalid input.");
-    });
-
-    it("sends [ALL FIELDS] prefix for field:all", async () => {
-      const promise = machine.requestCredential("item-1", "deploy", "all");
-      await vi.advanceTimersByTimeAsync(0);
-
       notifier.simulateResponse(lastRequestId(notifier), true);
       await promise;
 
       const calls = vi.mocked(notifier.sendApprovalRequest).mock.calls;
-      const lastCall = calls[calls.length - 1];
-      expect(lastCall[2]).toBe("[ALL FIELDS] all");
+      const req = calls[0][0];
+      expect(req.itemName).toBe("staging-server");
+      expect(req.tool).toBe("remote_exec");
+      expect(req.target).toBe("staging.example.com");
+      expect(req.execDetail).toBe("ssh admin@staging.example.com ./deploy.sh");
+    });
+
+    it("rejects null bytes in itemName", async () => {
+      const result = await machine.requestExecuteApproval({
+        ...baseParams,
+        itemName: "item\x00inject",
+      });
+      expect(result).toBe("denied");
+    });
+
+    it("rejects null bytes in context", async () => {
+      const result = await machine.requestExecuteApproval({
+        ...baseParams,
+        context: "ctx\x00inject",
+      });
+      expect(result).toBe("denied");
+    });
+
+    it("denies when too many pending requests", async () => {
+      void machine.requestExecuteApproval({ ...baseParams, itemName: "item-1" });
+      await vi.advanceTimersByTimeAsync(0);
+      void machine.requestExecuteApproval({ ...baseParams, itemName: "item-2" });
+      await vi.advanceTimersByTimeAsync(0);
+      void machine.requestExecuteApproval({ ...baseParams, itemName: "item-3" });
+      await vi.advanceTimersByTimeAsync(0);
+
+      const result = await machine.requestExecuteApproval({ ...baseParams, itemName: "item-4" });
+      expect(result).toBe("denied");
+    });
+
+    it("denies when notification fails to send", async () => {
+      vi.mocked(notifier.sendApprovalRequest).mockRejectedValueOnce(new Error("bot offline"));
+
+      const result = await machine.requestExecuteApproval(baseParams);
+      expect(result).toBe("denied");
+    });
+  });
+
+  describe("requestMetadataApproval", () => {
+    it("resolves to approved when user approves", async () => {
+      const promise = machine.requestMetadataApproval("item-1", "uri", "Need connection string");
+      await vi.advanceTimersByTimeAsync(0);
+
+      notifier.simulateResponse(lastRequestId(notifier), true);
+      expect(await promise).toBe("approved");
+    });
+
+    it("sends tool=get_metadata in approval request", async () => {
+      const promise = machine.requestMetadataApproval("item-1", "uri", "context");
+      await vi.advanceTimersByTimeAsync(0);
+      notifier.simulateResponse(lastRequestId(notifier), true);
+      await promise;
+
+      const req = vi.mocked(notifier.sendApprovalRequest).mock.calls[0][0];
+      expect(req.tool).toBe("get_metadata");
+      expect(req.field).toBe("uri");
     });
   });
 
   describe("cleanup", () => {
     it("resolves all pending requests as timeout", async () => {
-      const p1 = machine.requestApproval("ctx 1");
+      const p1 = machine.requestSimpleApproval("ctx 1");
       await vi.advanceTimersByTimeAsync(0);
-      const p2 = machine.requestApproval("ctx 2");
+      const p2 = machine.requestSimpleApproval("ctx 2");
       await vi.advanceTimersByTimeAsync(0);
 
       machine.cleanup();
@@ -263,9 +212,9 @@ describe("ApprovalStateMachine", () => {
     });
 
     it("calls cancelRequest for all pending requests", async () => {
-      void machine.requestApproval("ctx 1");
+      void machine.requestSimpleApproval("ctx 1");
       await vi.advanceTimersByTimeAsync(0);
-      void machine.requestApproval("ctx 2");
+      void machine.requestSimpleApproval("ctx 2");
       await vi.advanceTimersByTimeAsync(0);
 
       machine.cleanup();

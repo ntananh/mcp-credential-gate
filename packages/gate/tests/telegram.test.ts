@@ -63,6 +63,7 @@ vi.mock("telegraf", () => {
 });
 
 import { TelegramProvider } from "../src/providers/telegram.js";
+import type { ApprovalRequest } from "../src/types/notification.js";
 
 const BOT_TOKEN = "bot:test-token-abc123";
 const CHAT_ID = "67890";
@@ -71,29 +72,52 @@ const MSG_ID = 42;
 const REQUEST_ID = "req-12345678";
 const MOCK_KEYBOARD = { reply_markup: { inline_keyboard: [] as unknown[][] } };
 
+function makeApprovalReq(overrides: Partial<ApprovalRequest> = {}): ApprovalRequest {
+  return {
+    itemName: "item",
+    field: "field",
+    tool: "get_metadata",
+    target: "vault",
+    execDetail: "",
+    context: "ctx",
+    requestId: REQUEST_ID,
+    timeoutMs: 60_000,
+    ...overrides,
+  };
+}
+
+function buildBaseText(req: ApprovalRequest): string {
+  const safeContext = req.context.replace(/\n/g, " ").slice(0, 200);
+  const isExecute = req.tool === "remote_exec" || req.tool === "api_action" || req.tool === "browser_action";
+
+  const lines = ["🔐 Credential Request", ""];
+
+  if (req.itemName) lines.push(`Item: ${req.itemName}`);
+  if (req.field) lines.push(`Field: ${req.field}`);
+  lines.push(`Tool: ${req.tool}`);
+
+  if (isExecute) {
+    if (req.target) lines.push(`Target: ${req.target}`);
+    if (req.execDetail) lines.push(`Detail: ${req.execDetail}`);
+  }
+
+  lines.push(
+    "",
+    "Context (agent-supplied):",
+    `> ${safeContext}`,
+    "",
+    `Ref: ${req.requestId.slice(0, 8)}`,
+  );
+
+  return lines.join("\n");
+}
+
 interface FakeCtxOptions {
   readonly data?: string;
   readonly omitData?: boolean;
   readonly chatId?: number;
   readonly fromId?: number;
   readonly messageText?: string;
-}
-
-function buildBaseText(
-  itemName: string,
-  field: string,
-  context: string,
-  requestId: string,
-): string {
-  return [
-    "\u{1F510} Credential Request",
-    "",
-    `Item: ${itemName}`,
-    `Field: ${field}`,
-    `Context: ${context}`,
-    "",
-    `Request: ${requestId.slice(0, 8)}`,
-  ].join("\n");
 }
 
 function makeCtx(opts: FakeCtxOptions = {}): {
@@ -107,7 +131,7 @@ function makeCtx(opts: FakeCtxOptions = {}): {
     omitData = false,
     chatId = CHAT_ID_NUM,
     fromId = 111,
-    messageText = buildBaseText("item", "field", "ctx", REQUEST_ID),
+    messageText = buildBaseText(makeApprovalReq()),
   } = opts;
 
   const message: Record<string, unknown> = { chat: { id: chatId }, text: messageText };
@@ -188,7 +212,7 @@ describe("TelegramProvider", () => {
 
   describe("sendApprovalRequest", () => {
     it("sends message to configured chat ID", async () => {
-      await provider.sendApprovalRequest("item", "ctx", "pass", REQUEST_ID, 60_000);
+      await provider.sendApprovalRequest(makeApprovalReq());
 
       expect(mocks.sendMessage).toHaveBeenCalledWith(
         CHAT_ID,
@@ -198,45 +222,85 @@ describe("TelegramProvider", () => {
     });
 
     it("includes item name, field, and context in message text", async () => {
-      await provider.sendApprovalRequest("vault-item", "deploy-prod", "password", REQUEST_ID, 60_000);
+      await provider.sendApprovalRequest(makeApprovalReq({
+        itemName: "vault-item",
+        field: "password",
+        context: "deploy-prod",
+      }));
 
       const text = mocks.sendMessage.mock.calls[0][1];
       expect(text).toContain("Item: vault-item");
       expect(text).toContain("Field: password");
-      expect(text).toContain("Context: deploy-prod");
+      expect(text).toContain("> deploy-prod");
     });
 
     it("truncates request ID to 8 characters", async () => {
-      await provider.sendApprovalRequest("item", "ctx", "pass", REQUEST_ID, 60_000);
+      await provider.sendApprovalRequest(makeApprovalReq());
 
       const text = mocks.sendMessage.mock.calls[0][1];
-      expect(text).toContain(`Request: ${REQUEST_ID.slice(0, 8)}`);
+      expect(text).toContain(`Ref: ${REQUEST_ID.slice(0, 8)}`);
     });
 
     it("includes countdown text on initial send", async () => {
-      await provider.sendApprovalRequest("item", "ctx", "pass", REQUEST_ID, 60_000);
+      await provider.sendApprovalRequest(makeApprovalReq({ timeoutMs: 60_000 }));
 
       const text = mocks.sendMessage.mock.calls[0][1];
       expect(text).toContain("60s remaining");
     });
 
     it("creates approve and deny buttons", async () => {
-      await provider.sendApprovalRequest("item", "ctx", "pass", REQUEST_ID, 60_000);
+      await provider.sendApprovalRequest(makeApprovalReq());
 
       expect(mocks.buttonCallback).toHaveBeenCalledWith("✅ Approve", `approve:${REQUEST_ID}`);
       expect(mocks.buttonCallback).toHaveBeenCalledWith("❌ Deny", `deny:${REQUEST_ID}`);
     });
 
     it("passes keyboard to sendMessage", async () => {
-      await provider.sendApprovalRequest("item", "ctx", "pass", REQUEST_ID, 60_000);
+      await provider.sendApprovalRequest(makeApprovalReq());
 
       expect(mocks.sendMessage.mock.calls[0][2]).toBe(MOCK_KEYBOARD);
+    });
+
+    it("includes tool name in message for execute tools", async () => {
+      await provider.sendApprovalRequest(makeApprovalReq({
+        tool: "remote_exec",
+        target: "staging.example.com",
+        execDetail: "ssh admin@staging.example.com ./deploy.sh",
+      }));
+
+      const text = mocks.sendMessage.mock.calls[0][1];
+      expect(text).toContain("Tool: remote_exec");
+      expect(text).toContain("Target: staging.example.com");
+    });
+
+    it("replaces newlines in context with spaces", async () => {
+      await provider.sendApprovalRequest(makeApprovalReq({
+        context: "line one\nline two",
+      }));
+
+      const text = mocks.sendMessage.mock.calls[0][1];
+      expect(text).toContain("> line one line two");
+    });
+
+    it("omits Item and Field lines when not provided (search_vault)", async () => {
+      await provider.sendApprovalRequest({
+        tool: "search_vault",
+        context: 'Search vault for: "staging"',
+        requestId: REQUEST_ID,
+        timeoutMs: 60_000,
+      });
+
+      const text = mocks.sendMessage.mock.calls[0][1];
+      expect(text).not.toContain("Item:");
+      expect(text).not.toContain("Field:");
+      expect(text).toContain("Tool: search_vault");
+      expect(text).toContain('> Search vault for: "staging"');
     });
   });
 
   describe("cancelRequest", () => {
     it("edits message to show Expired", async () => {
-      await provider.sendApprovalRequest("item", "ctx", "pass", REQUEST_ID, 60_000);
+      await provider.sendApprovalRequest(makeApprovalReq());
       mocks.telegramEditMessageText.mockClear();
 
       await provider.cancelRequest(REQUEST_ID);
@@ -255,7 +319,7 @@ describe("TelegramProvider", () => {
     });
 
     it("does not throw when Telegram API fails", async () => {
-      await provider.sendApprovalRequest("item", "ctx", "pass", REQUEST_ID, 60_000);
+      await provider.sendApprovalRequest(makeApprovalReq());
       mocks.telegramEditMessageText.mockRejectedValueOnce(new Error("api error"));
 
       await expect(provider.cancelRequest(REQUEST_ID)).resolves.toBeUndefined();
@@ -269,7 +333,7 @@ describe("TelegramProvider", () => {
 
     describe("approve", () => {
       it("removes inline keyboard", async () => {
-        await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+        await provider.sendApprovalRequest(makeApprovalReq());
         const ctx = makeCtx({ data: `approve:${REQUEST_ID}` });
         await fireCbQuery(ctx);
 
@@ -277,7 +341,7 @@ describe("TelegramProvider", () => {
       });
 
       it("appends Approved label", async () => {
-        await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+        await provider.sendApprovalRequest(makeApprovalReq());
         const ctx = makeCtx({ data: `approve:${REQUEST_ID}` });
         await fireCbQuery(ctx);
 
@@ -285,7 +349,7 @@ describe("TelegramProvider", () => {
       });
 
       it("answers callback with Approved", async () => {
-        await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+        await provider.sendApprovalRequest(makeApprovalReq());
         const ctx = makeCtx({ data: `approve:${REQUEST_ID}` });
         await fireCbQuery(ctx);
 
@@ -295,7 +359,7 @@ describe("TelegramProvider", () => {
       it("fires responseCallback with isApproved=true", async () => {
         const callback = vi.fn();
         provider.onResponse(callback);
-        await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+        await provider.sendApprovalRequest(makeApprovalReq());
         const ctx = makeCtx({ data: `approve:${REQUEST_ID}` });
         await fireCbQuery(ctx);
 
@@ -305,7 +369,7 @@ describe("TelegramProvider", () => {
 
     describe("deny", () => {
       it("appends Denied label", async () => {
-        await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+        await provider.sendApprovalRequest(makeApprovalReq());
         const ctx = makeCtx({ data: `deny:${REQUEST_ID}` });
         await fireCbQuery(ctx);
 
@@ -313,7 +377,7 @@ describe("TelegramProvider", () => {
       });
 
       it("answers callback with Denied", async () => {
-        await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+        await provider.sendApprovalRequest(makeApprovalReq());
         const ctx = makeCtx({ data: `deny:${REQUEST_ID}` });
         await fireCbQuery(ctx);
 
@@ -323,7 +387,7 @@ describe("TelegramProvider", () => {
       it("fires responseCallback with isApproved=false", async () => {
         const callback = vi.fn();
         provider.onResponse(callback);
-        await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+        await provider.sendApprovalRequest(makeApprovalReq());
         const ctx = makeCtx({ data: `deny:${REQUEST_ID}` });
         await fireCbQuery(ctx);
 
@@ -335,7 +399,7 @@ describe("TelegramProvider", () => {
       it("rejects unauthorized user ID", async () => {
         const authProvider = TelegramProvider.fromEnv([999]);
         authProvider.onResponse(vi.fn());
-        await authProvider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+        await authProvider.sendApprovalRequest(makeApprovalReq());
         const ctx = makeCtx({ fromId: 888 });
         await fireCbQuery(ctx);
 
@@ -346,7 +410,7 @@ describe("TelegramProvider", () => {
       it("allows all users when allowedUserIds is empty", async () => {
         const callback = vi.fn();
         provider.onResponse(callback);
-        await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+        await provider.sendApprovalRequest(makeApprovalReq());
         const ctx = makeCtx({ fromId: 99999, data: `approve:${REQUEST_ID}` });
         await fireCbQuery(ctx);
 
@@ -357,7 +421,7 @@ describe("TelegramProvider", () => {
         const authProvider = TelegramProvider.fromEnv([999]);
         const callback = vi.fn();
         authProvider.onResponse(callback);
-        await authProvider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+        await authProvider.sendApprovalRequest(makeApprovalReq());
         const ctx = makeCtx({ fromId: 999, data: `approve:${REQUEST_ID}` });
         await fireCbQuery(ctx);
 
@@ -367,7 +431,7 @@ describe("TelegramProvider", () => {
 
     describe("invalid queries", () => {
       it("ignores callback with no data", async () => {
-        await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+        await provider.sendApprovalRequest(makeApprovalReq());
         const ctx = makeCtx({ omitData: true });
         await fireCbQuery(ctx);
 
@@ -376,7 +440,7 @@ describe("TelegramProvider", () => {
       });
 
       it("ignores callback from different chat", async () => {
-        await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+        await provider.sendApprovalRequest(makeApprovalReq());
         const ctx = makeCtx({ chatId: 99999 });
         await fireCbQuery(ctx);
 
@@ -384,7 +448,7 @@ describe("TelegramProvider", () => {
       });
 
       it("answers No handler when data has no request ID", async () => {
-        await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+        await provider.sendApprovalRequest(makeApprovalReq());
         const ctx = makeCtx({ data: "approve" });
         await fireCbQuery(ctx);
 
@@ -400,9 +464,10 @@ describe("TelegramProvider", () => {
       });
 
       it("strips countdown suffix before appending result label", async () => {
-        const base = buildBaseText("item", "field", "ctx", REQUEST_ID);
+        const req = makeApprovalReq();
+        const base = buildBaseText(req);
         const msgWithCountdown = `${base}\n\n⏳ 50s remaining\n${"▓".repeat(17)}${"░".repeat(3)}`;
-        await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+        await provider.sendApprovalRequest(req);
         const ctx = makeCtx({
           data: `approve:${REQUEST_ID}`,
           messageText: msgWithCountdown,
@@ -439,7 +504,7 @@ describe("TelegramProvider", () => {
 
     it("clears active countdown intervals", async () => {
       vi.useFakeTimers();
-      await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+      await provider.sendApprovalRequest(makeApprovalReq());
       provider.stop();
       mocks.telegramEditMessageText.mockClear();
 
@@ -454,7 +519,7 @@ describe("TelegramProvider", () => {
     });
 
     it("updates countdown after 10-second tick", async () => {
-      await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+      await provider.sendApprovalRequest(makeApprovalReq({ timeoutMs: 60_000 }));
       mocks.telegramEditMessageText.mockClear();
 
       await vi.advanceTimersByTimeAsync(10_000);
@@ -469,7 +534,7 @@ describe("TelegramProvider", () => {
     });
 
     it("fires once per 10-second interval", async () => {
-      await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+      await provider.sendApprovalRequest(makeApprovalReq({ timeoutMs: 60_000 }));
       mocks.telegramEditMessageText.mockClear();
 
       await vi.advanceTimersByTimeAsync(20_000);
@@ -477,7 +542,7 @@ describe("TelegramProvider", () => {
     });
 
     it("stops updating when remaining time reaches zero", async () => {
-      await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 10_000);
+      await provider.sendApprovalRequest(makeApprovalReq({ timeoutMs: 10_000 }));
       mocks.telegramEditMessageText.mockClear();
 
       await vi.advanceTimersByTimeAsync(20_000);
@@ -486,7 +551,7 @@ describe("TelegramProvider", () => {
 
     it("clears interval on callback query", async () => {
       provider.onResponse(vi.fn());
-      await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+      await provider.sendApprovalRequest(makeApprovalReq({ timeoutMs: 60_000 }));
       const ctx = makeCtx({ data: `approve:${REQUEST_ID}` });
       await fireCbQuery(ctx);
       mocks.telegramEditMessageText.mockClear();
@@ -496,7 +561,7 @@ describe("TelegramProvider", () => {
     });
 
     it("swallows 'message is not modified' errors", async () => {
-      await provider.sendApprovalRequest("item", "ctx", "field", REQUEST_ID, 60_000);
+      await provider.sendApprovalRequest(makeApprovalReq({ timeoutMs: 60_000 }));
       mocks.telegramEditMessageText.mockRejectedValue(new Error("message is not modified"));
 
       await vi.advanceTimersByTimeAsync(10_000);

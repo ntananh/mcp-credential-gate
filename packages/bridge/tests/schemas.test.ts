@@ -66,8 +66,7 @@ describe("execConfigSchema", () => {
       command: "bw",
       args: ["get", "item"],
       stdinCredential: true,
-      envCredentialKey: "SECRET",
-      cwd: "/tmp",
+      envCredentialKey: "API_KEY",
       timeoutMs: 5000,
     });
     expect(result.success).toBe(true);

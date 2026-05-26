@@ -3,11 +3,16 @@ import { realpath } from "node:fs/promises";
 import { promisify } from "node:util";
 import type { ExecConfig } from "../types.js";
 import { minimalEnv } from "../env.js";
+import { sanitizeOutput } from "../sanitize.js";
+import { ALLOWED_CREDENTIAL_ENV_VARS } from "../constants.js";
 
 const which = promisify(execFile);
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-const SHELL_COMMANDS = new Set(["bash", "sh", "zsh", "fish", "csh", "dash", "ksh", "node", "python", "python3", "perl", "ruby"]);
+const SHELL_COMMANDS = new Set([
+  "bash", "sh", "zsh", "fish", "csh", "dash", "ksh",
+  "node", "python", "python3", "perl", "ruby",
+]);
 
 interface ExecResult {
   readonly stdout: string;
@@ -21,13 +26,6 @@ async function resolveCommand(command: string): Promise<string> {
   const { stdout } = await which("/usr/bin/which", [command]);
   const rawPath = stdout.trim();
   return realpath(rawPath);
-}
-
-function redactCredential(text: string, credential: string): string {
-  if (!credential || credential.length < 3) {
-    return text;
-  }
-  return text.replaceAll(credential, "[REDACTED]");
 }
 
 export async function executeCommand(
@@ -52,6 +50,9 @@ export async function executeCommand(
   const env = minimalEnv();
 
   if (config.envCredentialKey) {
+    if (!ALLOWED_CREDENTIAL_ENV_VARS.has(config.envCredentialKey)) {
+      throw new Error(`Env var "${config.envCredentialKey}" is not in the allowed list`);
+    }
     env[config.envCredentialKey] = credential;
   }
 
@@ -101,8 +102,8 @@ export async function executeCommand(
         return;
       }
 
-      const stdout = redactCredential(Buffer.concat(stdoutChunks).toString("utf-8"), credential);
-      const stderr = redactCredential(Buffer.concat(stderrChunks).toString("utf-8"), credential);
+      const stdout = sanitizeOutput(Buffer.concat(stdoutChunks).toString("utf-8"), credential);
+      const stderr = sanitizeOutput(Buffer.concat(stderrChunks).toString("utf-8"), credential);
 
       if (code !== 0) {
         resolve({ stdout, stderr: stderr || `Process exited with code ${code}` });

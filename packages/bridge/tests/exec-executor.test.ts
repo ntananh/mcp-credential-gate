@@ -50,7 +50,7 @@ describe("exec executor", () => {
 
   it("injects credential via env var", async () => {
     const result = await executeCommand(
-      { command: "printenv", args: ["MY_SECRET"], envCredentialKey: "MY_SECRET" },
+      { command: "printenv", args: ["API_KEY"], envCredentialKey: "API_KEY" },
       "test-credential",
       ["/usr/bin/printenv"],
       1_048_576,

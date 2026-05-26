@@ -1,0 +1,9 @@
+export const ALLOWED_CREDENTIAL_ENV_VARS = new Set([
+  "SSHPASS",
+  "PGPASSWORD",
+  "MYSQL_PWD",
+  "API_KEY",
+  "TOKEN",
+  "AWS_SECRET_ACCESS_KEY",
+  "DATABASE_URL",
+]);

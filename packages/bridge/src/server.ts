@@ -9,6 +9,7 @@ import { NonceStore } from "./nonce-store.js";
 import { bridgeRequestSchema } from "./schemas.js";
 import { executeCommand } from "./executors/exec.js";
 import { executeBrowserFill } from "./executors/browser-fill.js";
+import { executeApiAction } from "./executors/api.js";
 import { fetchCredential } from "./vault.js";
 import type { BridgeResponse } from "./types.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -169,6 +170,16 @@ async function handleExecute(req: IncomingMessage, res: ServerResponse): Promise
         requestId: request.requestId,
         success: result.success,
         stdout: result.message,
+      };
+      sendJson(res, 200, response);
+    } else if (request.executor === "api" && request.apiConfig) {
+      const result = await executeApiAction(request.apiConfig, credential);
+      const isSuccess = result.status >= 200 && result.status < 300;
+      const response: BridgeResponse = {
+        requestId: request.requestId,
+        success: isSuccess,
+        stdout: result.body,
+        error: isSuccess ? undefined : `HTTP ${result.status}`,
       };
       sendJson(res, 200, response);
     } else {

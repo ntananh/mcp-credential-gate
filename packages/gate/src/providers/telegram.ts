@@ -1,7 +1,7 @@
 import { Telegraf, Markup } from "telegraf";
 import { telegramSchema } from "../schemas/telegram.js";
 import type { TelegramConfig } from "../schemas/telegram.js";
-import type { NotificationProvider, ResponseCallback } from "../types/notification.js";
+import type { NotificationProvider, ApprovalRequest, ResponseCallback } from "../types/notification.js";
 
 const COUNTDOWN_INTERVAL_MS = 10_000;
 const PROGRESS_BAR_LENGTH = 20;
@@ -25,6 +25,32 @@ function formatCountdown(remainingMs: number, totalMs: number): string {
   const remainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
   const bar = buildProgressBar(remainingMs, totalMs);
   return `⏳ ${remainingSec}s remaining\n${bar}`;
+}
+
+function buildApprovalText(req: ApprovalRequest): string {
+  const safeContext = req.context.replace(/\n/g, " ").slice(0, 200);
+  const isExecute = req.tool === "remote_exec" || req.tool === "api_action" || req.tool === "browser_action";
+
+  const lines: string[] = ["🔐 Credential Request", ""];
+
+  if (req.itemName) lines.push(`Item: ${req.itemName}`);
+  if (req.field) lines.push(`Field: ${req.field}`);
+  lines.push(`Tool: ${req.tool}`);
+
+  if (isExecute) {
+    if (req.target) lines.push(`Target: ${req.target}`);
+    if (req.execDetail) lines.push(`Detail: ${req.execDetail}`);
+  }
+
+  lines.push(
+    "",
+    "Context (agent-supplied):",
+    `> ${safeContext}`,
+    "",
+    `Ref: ${req.requestId.slice(0, 8)}`,
+  );
+
+  return lines.join("\n");
 }
 
 export class TelegramProvider implements NotificationProvider {
@@ -93,40 +119,24 @@ export class TelegramProvider implements NotificationProvider {
     this.responseCallback = callback;
   }
 
-  async sendApprovalRequest(
-    itemName: string,
-    context: string,
-    field: string,
-    requestId: string,
-    timeoutMs: number,
-  ): Promise<void> {
-    const baseText = [
-      "🔐 Credential Request",
-      "",
-      `Item: ${itemName}`,
-      `Field: ${field}`,
-      `Context: ${context}`,
-      "",
-      `Request: ${requestId.slice(0, 8)}`,
-    ].join("\n");
-
-    const countdown = formatCountdown(timeoutMs, timeoutMs);
+  async sendApprovalRequest(request: ApprovalRequest): Promise<void> {
+    const baseText = buildApprovalText(request);
+    const countdown = formatCountdown(request.timeoutMs, request.timeoutMs);
     const fullText = `${baseText}\n\n${countdown}`;
 
     const keyboard = Markup.inlineKeyboard([
-      Markup.button.callback("✅ Approve", `approve:${requestId}`),
-      Markup.button.callback("❌ Deny", `deny:${requestId}`),
+      Markup.button.callback("✅ Approve", `approve:${request.requestId}`),
+      Markup.button.callback("❌ Deny", `deny:${request.requestId}`),
     ]);
 
     const sent = await this.bot.telegram.sendMessage(this.chatId, fullText, keyboard);
-
-    const expiresAt = Date.now() + timeoutMs;
+    const expiresAt = Date.now() + request.timeoutMs;
 
     const interval = setInterval(() => {
-      void this.updateCountdown(requestId, timeoutMs);
+      void this.updateCountdown(request.requestId, request.timeoutMs);
     }, COUNTDOWN_INTERVAL_MS);
 
-    this.activeRequests.set(requestId, {
+    this.activeRequests.set(request.requestId, {
       messageId: sent.message_id,
       expiresAt,
       baseText,
@@ -162,7 +172,6 @@ export class TelegramProvider implements NotificationProvider {
     console.error("[telegram] Clearing stale webhook...");
     await this.bot.telegram.deleteWebhook({ drop_pending_updates: true });
     console.error("[telegram] Starting polling...");
-    // launch() starts long-polling in the background; don't await it
     void this.bot.launch({ dropPendingUpdates: true });
     console.error("[telegram] Bot started");
   }
@@ -210,7 +219,6 @@ export class TelegramProvider implements NotificationProvider {
         request.keyboard,
       );
     } catch (err) {
-      // Telegram returns 400 if message content hasn't changed
       const message = err instanceof Error ? err.message : String(err);
       if (!message.includes("message is not modified")) {
         console.error("[telegram] Failed to update countdown:", err);
