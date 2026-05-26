@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sanitizeContext, rejectNullBytes } from "../src/sanitize.js";
+import { sanitizeContext, rejectNullBytes } from "../../src/sanitize.js";
 
 describe("sanitizeContext", () => {
   it("passes through normal text", () => {

@@ -187,7 +187,9 @@ function registerTools(mcpServer: McpServer): void {
 
       try {
         rejectNullBytes(itemId, "itemId");
-        if (context) rejectNullBytes(context, "context");
+        if (context) {
+          rejectNullBytes(context, "context");
+        }
       } catch {
         return textResult("Invalid input.", true);
       }
@@ -205,20 +207,19 @@ function registerTools(mcpServer: McpServer): void {
 
       try {
         const item = await vault.getItem(itemId);
-        if (field === "name") {
-          return textResult(item.name);
-        }
-        if (field === "username") {
-          return textResult(item.login?.username ?? `No username on "${itemId}".`);
-        }
-        if (field === "uri") {
-          const uri = item.login?.uris?.[0]?.uri;
-          if (!uri) {
-            return textResult(`No URI on "${itemId}".`);
+        switch (field) {
+          case "name":
+            return textResult(item.name);
+          case "username":
+            return textResult(item.login?.username ?? `No username on "${itemId}".`);
+          case "uri": {
+            const uri = item.login?.uris?.[0]?.uri;
+            if (!uri) {
+              return textResult(`No URI on "${itemId}".`);
+            }
+            return textResult(scrubUri(uri));
           }
-          return textResult(scrubUri(uri));
         }
-        return textResult(`Unknown field: ${field}`, true);
       } catch (err) {
         console.error("[get_metadata] Vault fetch failed:", err);
         return textResult("Vault lookup failed.", true);
@@ -277,8 +278,12 @@ function registerTools(mcpServer: McpServer): void {
           context: safeContext,
         });
 
-        if (state === "denied") return textResult("Request denied.", true);
-        if (state === "timeout") return textResult("Request timed out.", true);
+        if (state === "denied") {
+          return textResult("Request denied.", true);
+        }
+        if (state === "timeout") {
+          return textResult("Request timed out.", true);
+        }
 
         try {
           const response = await bridgeClient.execute({
@@ -299,8 +304,12 @@ function registerTools(mcpServer: McpServer): void {
           }
 
           const parts: string[] = [];
-          if (response.stdout) parts.push(response.stdout);
-          if (response.stderr) parts.push(`[stderr] ${response.stderr}`);
+          if (response.stdout) {
+            parts.push(response.stdout);
+          }
+          if (response.stderr) {
+            parts.push(`[stderr] ${response.stderr}`);
+          }
           return textResult(parts.join("\n") || "Executed successfully.");
         } catch (err) {
           console.error("[remote_exec] Bridge call failed:", err);
@@ -362,8 +371,12 @@ function registerTools(mcpServer: McpServer): void {
           context: safeContext,
         });
 
-        if (state === "denied") return textResult("Request denied.", true);
-        if (state === "timeout") return textResult("Request timed out.", true);
+        if (state === "denied") {
+          return textResult("Request denied.", true);
+        }
+        if (state === "timeout") {
+          return textResult("Request timed out.", true);
+        }
 
         try {
           const response = await bridgeClient.execute({

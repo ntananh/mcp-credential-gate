@@ -33,13 +33,21 @@ function buildApprovalText(req: ApprovalRequest): string {
 
   const lines: string[] = ["🔐 Credential Request", ""];
 
-  if (req.itemName) lines.push(`Item: ${req.itemName}`);
-  if (req.field) lines.push(`Field: ${req.field}`);
+  if (req.itemName) {
+    lines.push(`Item: ${req.itemName}`);
+  }
+  if (req.field) {
+    lines.push(`Field: ${req.field}`);
+  }
   lines.push(`Tool: ${req.tool}`);
 
   if (isExecute) {
-    if (req.target) lines.push(`Target: ${req.target}`);
-    if (req.execDetail) lines.push(`Detail: ${req.execDetail}`);
+    if (req.target) {
+      lines.push(`Target: ${req.target}`);
+    }
+    if (req.execDetail) {
+      lines.push(`Detail: ${req.execDetail}`);
+    }
   }
 
   lines.push(

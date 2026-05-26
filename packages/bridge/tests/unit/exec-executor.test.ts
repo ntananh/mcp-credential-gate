@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { executeCommand } from "../src/executors/exec.js";
+import { executeCommand } from "../../src/executors/exec.js";
 
 describe("exec executor", () => {
   it("executes an allowed command", async () => {

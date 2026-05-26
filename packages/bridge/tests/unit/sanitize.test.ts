@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildRedactionSet, sanitizeOutput } from "../src/sanitize.js";
+import { buildRedactionSet, sanitizeOutput } from "../../src/sanitize.js";
 
 describe("buildRedactionSet", () => {
   it("includes the plaintext credential", () => {

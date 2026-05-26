@@ -50,10 +50,11 @@ export const bridgeRequestSchema = z.object({
   timestamp: z.number().int().positive(),
 }).refine(
   (data) => {
-    if (data.executor === "exec") return data.execConfig !== undefined;
-    if (data.executor === "browser-fill") return data.browserConfig !== undefined;
-    if (data.executor === "api") return data.apiConfig !== undefined;
-    return false;
+    switch (data.executor) {
+      case "exec": return data.execConfig !== undefined;
+      case "browser-fill": return data.browserConfig !== undefined;
+      case "api": return data.apiConfig !== undefined;
+    }
   },
   { message: "Executor config missing for the specified executor type" },
 );

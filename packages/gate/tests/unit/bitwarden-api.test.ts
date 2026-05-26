@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { BitwardenApiProvider } from "../src/providers/bitwarden-api.js";
+import { BitwardenApiProvider } from "../../src/providers/bitwarden-api.js";
 
 const mockFetch = vi.fn<typeof fetch>();
 

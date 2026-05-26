@@ -135,7 +135,9 @@ describe("checkRateLimit", () => {
           allowed++;
         }
         toolIdx++;
-        if (toolIdx > 200) break; // safeguard
+        if (toolIdx > 200) {
+          break;
+        }
       }
       expect(allowed).toBe(20);
       // 21st request across any tool should be rejected

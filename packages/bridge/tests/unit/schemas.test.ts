@@ -6,7 +6,7 @@ import {
   bridgeRequestSchema,
   bridgeResponseSchema,
   bridgeConfigSchema,
-} from "../src/schemas.js";
+} from "../../src/schemas.js";
 
 describe("fillStepSchema", () => {
   it("accepts valid fill step", () => {

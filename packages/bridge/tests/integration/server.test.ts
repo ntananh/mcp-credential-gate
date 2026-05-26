@@ -46,7 +46,7 @@ vi.mock("node:http", async () => {
 // Mock config so the server uses a fixed secret, known port, and our allowedIps
 // reference (same array object so splice/push mutations are reflected).
 // ---------------------------------------------------------------------------
-vi.mock("../src/config.js", () => ({
+vi.mock("../../src/config.js", () => ({
   loadBridgeConfig: () => ({
     port: 13201,
     hmacSecret: "x".repeat(32),
@@ -62,15 +62,15 @@ vi.mock("../src/config.js", () => ({
   }),
 }));
 
-vi.mock("../src/vault.js", () => ({ fetchCredential: fetchCredentialMock }));
-vi.mock("../src/executors/exec.js", () => ({ executeCommand: executeCommandMock }));
-vi.mock("../src/executors/browser-fill.js", () => ({
+vi.mock("../../src/vault.js", () => ({ fetchCredential: fetchCredentialMock }));
+vi.mock("../../src/executors/exec.js", () => ({ executeCommand: executeCommandMock }));
+vi.mock("../../src/executors/browser-fill.js", () => ({
   executeBrowserFill: executeBrowserFillMock,
 }));
 
 // Import server module after mocks are registered. The module calls startServer()
 // as a side effect, which binds the HTTP server via our mocked createServer.
-await import("../src/server.js");
+await import("../../src/server.js");
 
 // ---------------------------------------------------------------------------
 // Helpers

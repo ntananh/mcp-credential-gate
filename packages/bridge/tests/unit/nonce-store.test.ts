@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { NonceStore } from "../src/nonce-store.js";
+import { NonceStore } from "../../src/nonce-store.js";
 
 describe("NonceStore", () => {
   beforeEach(() => {

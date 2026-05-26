@@ -15,7 +15,7 @@ vi.mock("node:child_process", async () => {
   return { execFile };
 });
 
-import { fetchCredential } from "../src/vault.js";
+import { fetchCredential } from "../../src/vault.js";
 
 describe("fetchCredential", () => {
   const BW_SESSION = "test-bw-session";

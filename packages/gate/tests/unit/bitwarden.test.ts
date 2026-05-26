@@ -8,7 +8,7 @@ vi.mock("node:child_process", () => ({
   execFile: mockExecFileFn,
 }));
 
-import { BitwardenProvider } from "../src/providers/bitwarden.js";
+import { BitwardenProvider } from "../../src/providers/bitwarden.js";
 
 const UNLOCK_STDOUT = 'Info export BW_SESSION="sess-abc123"\n';
 

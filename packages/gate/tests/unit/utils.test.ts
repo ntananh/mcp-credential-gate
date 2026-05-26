@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { deriveRemoteExecTarget, scrubUri } from "../src/utils.js";
+import { deriveRemoteExecTarget, scrubUri } from "../../src/utils.js";
 
 describe("deriveRemoteExecTarget", () => {
   it("extracts hostname from user@host arg", () => {

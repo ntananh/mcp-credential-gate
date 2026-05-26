@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { executeBrowserFill } from "../src/executors/browser-fill.js";
-import type { BrowserConfig } from "../src/types.js";
+import { executeBrowserFill } from "../../src/executors/browser-fill.js";
+import type { BrowserConfig } from "../../src/types.js";
 
 const allowedDomains = ["example.com", "login.myapp.io"];
 const CDP_PORT = 9222;

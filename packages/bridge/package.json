@@ -12,7 +12,7 @@
     "start": "node --env-file=.env dist/server.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "eslint src/ tests/"
+    "lint": "eslint src/ tests/unit/ tests/integration/"
   },
   "keywords": [
     "mcp",

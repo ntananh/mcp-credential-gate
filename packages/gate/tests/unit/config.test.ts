@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { loadConfig } from "../src/config.js";
+import { loadConfig } from "../../src/config.js";
 
 describe("loadConfig", () => {
   afterEach(() => {

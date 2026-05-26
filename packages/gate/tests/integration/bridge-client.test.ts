@@ -5,8 +5,8 @@ import { request as httpRequest } from "node:http";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { readFileSync } from "node:fs";
-import { BridgeClient } from "../src/bridge-client.js";
-import type { BridgeRequest } from "../src/bridge-client.js";
+import { BridgeClient } from "../../src/bridge-client.js";
+import type { BridgeRequest } from "../../src/bridge-client.js";
 
 vi.mock("node:http", () => ({ request: vi.fn() }));
 vi.mock("node:https", () => ({ request: vi.fn() }));

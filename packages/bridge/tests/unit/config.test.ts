@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { vi } from "vitest";
-import { loadBridgeConfig } from "../src/config.js";
+import { loadBridgeConfig } from "../../src/config.js";
 
 const VALID_SECRET = "a".repeat(32);
 

@@ -1,9 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { appSchema } from "../src/schemas/app.js";
-import { sessionSchema, apikeySchema } from "../src/schemas/bitwarden.js";
-import { bitwardenApiSchema } from "../src/schemas/bitwarden-api.js";
-import { telegramSchema } from "../src/schemas/telegram.js";
-import { vaultItemSchema } from "../src/schemas/vault-item.js";
+import { appSchema } from "../../src/schemas/app.js";
+import { sessionSchema, apikeySchema } from "../../src/schemas/bitwarden.js";
+import { bitwardenApiSchema } from "../../src/schemas/bitwarden-api.js";
+import { telegramSchema } from "../../src/schemas/telegram.js";
+import { vaultItemSchema } from "../../src/schemas/vault-item.js";
 
 describe("appSchema", () => {
   it("accepts a valid full config", () => {

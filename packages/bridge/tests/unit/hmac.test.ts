@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { signRequest, verifyRequest } from "../src/hmac.js";
+import { signRequest, verifyRequest } from "../../src/hmac.js";
 
 describe("HMAC auth", () => {
   beforeEach(() => {

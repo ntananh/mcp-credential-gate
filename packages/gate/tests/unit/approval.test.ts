@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { ApprovalStateMachine } from "../src/approval.js";
-import type { NotificationProvider, ResponseCallback } from "../src/types/notification.js";
+import { ApprovalStateMachine } from "../../src/approval.js";
+import type { NotificationProvider, ResponseCallback } from "../../src/types/notification.js";
 
 function createMockNotifier(): NotificationProvider & { simulateResponse: (requestId: string, approved: boolean) => void } {
   let callback: ResponseCallback | undefined;
